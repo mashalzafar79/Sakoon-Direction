@@ -1,11 +1,40 @@
 import json
 from pathlib import Path
 
+import re
+
 import streamlit as st
+from groq import Groq
 
 # Read the verses and actions from data.json
 data_file = Path(__file__).parent / "data.json"
 data = json.loads(data_file.read_text(encoding="utf-8"))
+
+def ask_ai(feeling, item):
+    """Return a short reflection and action from Groq, or None if it is not available."""
+    try:
+        client = Groq(api_key=st.secrets["GROQ_API_KEY"], timeout=15, max_retries=1)
+        reply = client.chat.completions.create(
+            model="openai/gpt-oss-120b",
+            reasoning_effort="low",
+            response_format={"type": "json_object"},
+            messages=[
+                {"role": "system", "content": "You are a gentle assistant for Muslim users. "
+                 "Reply in simple English as JSON with two keys: reflection (2 short sentences) "
+                 "and action (1 small practical step). Never quote or cite the Quran, Hadith, "
+                 "scholars or any religious source. No Arabic text, rulings or medical advice."},
+                {"role": "user", "content": f"Feeling: {feeling}. Theme: {item['explanation']}"},
+            ],
+        )
+        result = json.loads(reply.choices[0].message.content)
+        text = f"{result['reflection']} {result['action']}"
+        # Safety check: reject Arabic text, verse numbers or religious citations
+        if re.search(r"[\u0600-\u06FF]|\d+:\d+|hadith|surah|quran|prophet", text, re.I):
+            return None
+        return result
+    except Exception:
+        return None
+
 
 # Design: soft gold geometric band (eight-point stars) and calm colours
 STYLE = """
@@ -33,8 +62,19 @@ if st.button("Get My Guidance"):
 
     st.subheader("Quranic Guidance")
     st.markdown(f"<p class='verse' lang='ar'>{item['arabic']}</p>", unsafe_allow_html=True)
+    # Real recitation by a human qari, one file for each ayah
+    file_name = f"{item['surah_number']:03d}{item['ayah_number']:03d}.mp3"
+    st.audio(f"https://everyayah.com/data/Alafasy_128kbps/{file_name}")
+    st.caption("Recitation: Mishary Rashid Alafasy, from [EveryAyah](https://everyayah.com/)")
     st.write(f"Surah {item['surah_name']}, {item['reference']}")
     st.write(item["explanation"])
 
+    with st.spinner("Preparing your reflection..."):
+        ai = ask_ai(feeling, item)
+
+    if ai:
+        st.subheader("Reflection (written by AI)")
+        st.write(ai["reflection"])
+
     st.subheader("One Daily Action")
-    st.success(item["action"])
+    st.success(ai["action"] if ai else item["action"])
